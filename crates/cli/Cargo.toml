@@ -3,6 +3,7 @@ name = "senders-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Command-line client for a senders server"
 
 [[bin]]

@@ -3,6 +3,7 @@ name = "senders-proto"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Shared wire types and crypto parameters for senders"
 
 [dependencies]
