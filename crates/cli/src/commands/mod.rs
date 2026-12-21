@@ -3,4 +3,5 @@
 
 pub mod download;
 pub mod info;
+pub mod paste;
 pub mod upload;

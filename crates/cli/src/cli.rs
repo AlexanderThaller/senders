@@ -61,6 +61,9 @@ impl Cli {
 pub enum Command {
     /// Encrypt and upload a file, printing its share link.
     Upload(UploadArgs),
+    /// Encrypt and upload text read from stdin, printing its share link. The
+    /// web page shows it in the browser instead of saving it.
+    Paste(PasteArgs),
     /// Download and decrypt a share link.
     Download(DownloadArgs),
     /// Print the server's limits and auth mode.
@@ -112,6 +115,41 @@ impl DefaultUpload {
 /// The options `upload` takes either way.
 #[derive(Debug, Args)]
 pub struct UploadOptions {
+    /// Lifetime, download budget and passphrase.
+    #[command(flatten)]
+    pub share: ShareOptions,
+
+    /// Name to record in the encrypted metadata. Defaults to the file's own
+    /// name.
+    #[arg(long)]
+    pub name: Option<String>,
+
+    /// MIME type to record in the encrypted metadata.
+    #[arg(long, default_value = "application/octet-stream")]
+    pub mime: String,
+}
+
+/// Arguments for `senders-cli paste`.
+#[derive(Debug, Args)]
+pub struct PasteArgs {
+    /// Lifetime, download budget and passphrase.
+    #[command(flatten)]
+    pub share: ShareOptions,
+
+    /// Name to record in the encrypted metadata, used when the recipient
+    /// saves the paste as a file.
+    #[arg(long, default_value = "paste.txt")]
+    pub name: String,
+
+    /// MIME type to record in the encrypted metadata. The web page shows
+    /// `text/*` uploads up to 1 MiB in the browser.
+    #[arg(long, default_value = "text/plain;charset=utf-8")]
+    pub mime: String,
+}
+
+/// What every upload takes, whatever it uploads.
+#[derive(Debug, Args)]
+pub struct ShareOptions {
     /// Lifetime of the share, in seconds. The server clamps this to its own
     /// configured range.
     #[arg(long)]
@@ -130,15 +168,6 @@ pub struct UploadOptions {
     /// Generate a random passphrase instead of typing one, and print it.
     #[arg(long)]
     pub generate_password: bool,
-
-    /// Name to record in the encrypted metadata. Defaults to the file's own
-    /// name.
-    #[arg(long)]
-    pub name: Option<String>,
-
-    /// MIME type to record in the encrypted metadata.
-    #[arg(long, default_value = "application/octet-stream")]
-    pub mime: String,
 }
 
 /// Arguments for `senders-cli download`.
@@ -189,7 +218,7 @@ mod tests {
         else {
             panic!("expected an upload")
         };
-        assert_eq!(args.options.max_downloads, Some(3));
+        assert_eq!(args.options.share.max_downloads, Some(3));
     }
 
     #[test]
@@ -209,6 +238,21 @@ mod tests {
             parse(&["senders-cli", "download", "id#secret"]),
             Ok(Command::Download(_))
         ));
+        assert!(matches!(
+            parse(&["senders-cli", "paste"]),
+            Ok(Command::Paste(_))
+        ));
+    }
+
+    #[test]
+    fn paste_defaults_to_text_and_takes_the_share_options() {
+        let Ok(Command::Paste(args)) = parse(&["senders-cli", "paste", "--max-downloads", "2"])
+        else {
+            panic!("expected a paste")
+        };
+        assert_eq!(args.name, "paste.txt");
+        assert!(args.mime.starts_with("text/plain"));
+        assert_eq!(args.share.max_downloads, Some(2));
     }
 
     #[test]

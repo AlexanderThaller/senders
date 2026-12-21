@@ -6,6 +6,13 @@ You pick a file; your browser encrypts it and uploads only ciphertext; you get
 a link. The server stores bytes it cannot read and deletes them once the link
 expires or its downloads run out.
 
+Text works the same way: switch the upload page to **Text**, paste, and the
+link opens to the decrypted text in the recipient's browser, with Copy and
+Save buttons. A paste is an ordinary upload named `paste.txt` with a
+`text/plain` type; since name and type are inside the encrypted metadata, the
+server cannot tell a paste from a file. Any `text/*` upload up to 1 MiB is
+shown this way, which counts as one download like saving it would.
+
 - **Server** — Rust, [axum]. Metadata in Redis (or in memory), blobs on disk or
   in any S3-compatible store.
 - **Frontend** — Rust compiled to WebAssembly with [Leptos], using the
@@ -267,6 +274,13 @@ straight into blob storage without buffering the whole file.
 
 `senders-cli` encrypts and decrypts locally, exactly as the browser does, so it
 can share files with the web frontend in both directions.
+
+`senders-cli paste` reads text from stdin and prints a link that the browser
+shows as text:
+
+```sh
+dmesg | senders-cli --url https://send.example.org paste --max-downloads 3
+```
 
 The repository is a Nix flake that packages it. Try it without installing:
 

@@ -21,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
 
     match command {
         Command::Upload(args) => commands::upload::run(&client, &url, args, progress).await,
+        Command::Paste(args) => commands::paste::run(&client, &url, args, progress).await,
         Command::Download(args) => commands::download::run(&client, &url, args, progress).await,
         Command::Info => commands::info::run(&client, &url).await,
     }

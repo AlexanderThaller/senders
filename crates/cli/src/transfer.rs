@@ -13,20 +13,25 @@ use futures_util::{Stream, StreamExt as _};
 use senders_proto::stream::{cipher_record_count, plain_record_count, record_index};
 use senders_proto::{CHUNK_CIPHERTEXT_SIZE, CHUNK_SIZE};
 use std::sync::Arc;
-use tokio::fs::File;
-use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// Read `file` record by record, sealing each one under `keys`, and hand back
 /// a stream of ciphertext chunks ready to be the body of the upload request.
 ///
+/// `file` is anything readable — a file on disk for `upload`, buffered stdin
+/// for `paste` — that yields exactly `size` bytes.
+///
 /// Reading happens lazily as the HTTP client pulls on the stream, so this
 /// never buffers more than one record of plaintext at a time.
-pub fn seal_stream(
-    file: File,
+pub fn seal_stream<R>(
+    file: R,
     keys: Arc<FileKeys>,
     nonce_prefix: Vec<u8>,
     size: u64,
-) -> impl Stream<Item = std::io::Result<Bytes>> + Send + 'static {
+) -> impl Stream<Item = std::io::Result<Bytes>> + Send + 'static
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
     let records = plain_record_count(size);
     futures_util::stream::unfold((file, 0u32), move |(mut file, index)| {
         let keys = Arc::clone(&keys);
