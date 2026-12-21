@@ -37,6 +37,13 @@
           };
           cargoLock.lockFile = ./Cargo.lock;
 
+          # reqwest's rustls backend uses aws-lc-rs. nixpkgs' cargo setup hook
+          # exports AWS_LC_SYS_USE_SYSTEM=1, so aws-lc-sys links the system
+          # AWS-LC instead of building its vendored copy, and fails without it.
+          # This is what nixpkgs' own default-crate-overrides do for aws-lc-sys.
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.aws-lc ];
+
           cargoBuildFlags = [ "--package=senders-cli" ];
           cargoTestFlags = [ "--package=senders-cli" ];
 
