@@ -284,8 +284,7 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
                         .then(|| {
                             let limit = size_limit
                                 .get()
-                                .map(|l| format_bytes(crate::convert::to_f64(l)))
-                                .unwrap_or_default();
+                                .map_or_default(|l| format_bytes(crate::convert::to_f64(l)));
                             view! {
                                 <p class="notice notice--bad">
                                     <span>

@@ -1,6 +1,6 @@
 //! Small primitives shared across the server: clock, RNG, and hashing.
 
-use rand::RngCore;
+use rand::Rng as _;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 

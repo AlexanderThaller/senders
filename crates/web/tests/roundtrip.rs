@@ -2,10 +2,6 @@
 //! through the same re-framing the network path uses.
 
 #![expect(
-    clippy::unwrap_used,
-    reason = "these are tests; #[wasm_bindgen_test] does not expand to #[test], so allow-unwrap-in-tests cannot see that"
-)]
-#![expect(
     clippy::cast_possible_truncation,
     reason = "test fixtures build byte patterns from indices"
 )]

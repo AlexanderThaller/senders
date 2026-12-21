@@ -13,7 +13,7 @@ use axum::extract::FromRequestParts;
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as _, Mac};
 use senders_proto::{SessionInfo, b64};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;

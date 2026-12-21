@@ -16,7 +16,7 @@
 use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit};
 use hkdf::Hkdf;
-use rand::RngCore as _;
+use rand::Rng as _;
 use senders_proto::{
     INFO_AUTH, INFO_CONTENT, INFO_METADATA, KEY_LEN, NONCE_LEN, SECRET_LEN, TAG_LEN,
 };
@@ -48,19 +48,13 @@ pub fn random_bytes(n: usize) -> Vec<u8> {
     buf
 }
 
-/// Build a fixed-size `generic-array` from a byte slice.
-///
-/// `generic-array` 0.14 blanket-deprecates itself in favour of a 1.x release
-/// that `aes-gcm` 0.10 has not adopted yet, so every constructor on it warns.
-/// Centralised here rather than at each of the call sites below.
-#[expect(
-    deprecated,
-    reason = "generic-array 0.14 deprecates its whole API pending a 1.x upgrade across the RustCrypto crates aes-gcm 0.10 depends on; there is no non-deprecated constructor yet"
-)]
-fn fixed_bytes<N: aes_gcm::aead::generic_array::ArrayLength<u8>>(
+/// Build a fixed-size array (key or nonce) from a byte slice. Every caller
+/// passes a slice whose length is fixed by construction, so a mismatch is a
+/// programming error rather than bad input.
+fn fixed_bytes<N: aes_gcm::aead::array::ArraySize>(
     slice: &[u8],
-) -> aes_gcm::aead::generic_array::GenericArray<u8, N> {
-    aes_gcm::aead::generic_array::GenericArray::clone_from_slice(slice)
+) -> aes_gcm::aead::array::Array<u8, N> {
+    aes_gcm::aead::array::Array::try_from(slice).expect("slice length matches the array size")
 }
 
 /// Generate a passphrase meant to be carried over a *different* channel than
