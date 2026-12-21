@@ -1,5 +1,5 @@
-//! The upload page: choose a file, decide how long it should live, encrypt it,
-//! and hand back a link.
+//! The upload page: choose a file or paste some text, decide how long it
+//! should live, encrypt it, and hand back a link.
 
 use crate::api::{self, UploadParams};
 use crate::crypto;
@@ -14,6 +14,14 @@ use web_sys::{File, HtmlInputElement};
 
 const EXPIRY_DAYS: [u64; 5] = [1, 3, 7, 14, 30];
 const DOWNLOAD_LIMITS: [u32; 5] = [1, 2, 5, 20, 100];
+
+/// What is being sent. Text is wrapped in a `File` at submit time, so from
+/// there on both take the same path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    File,
+    Text,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Phase {
@@ -41,7 +49,9 @@ struct Share {
 )]
 pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
     let lang = use_lang();
+    let mode = RwSignal::new(Mode::File);
     let file = RwSignal::new_local(None::<File>);
+    let text = RwSignal::new(String::new());
     let expiry_days = RwSignal::new(1u64);
     let max_downloads = RwSignal::new(1u32);
     let passphrase = RwSignal::new(String::new());
@@ -54,10 +64,28 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
     let busy =
         Signal::derive(move || matches!(phase.get(), Phase::Encrypting(_) | Phase::Uploading(_)));
     let size_limit = Signal::derive(move || info.get().map(|info| info.max_file_size));
-    let oversized = Signal::derive(move || match (file.get(), size_limit.get()) {
-        (Some(file), Some(limit)) => file.size() > crate::convert::to_f64(limit),
+    // The UTF-8 length is exactly the size the `File` made from it will have.
+    let payload_size = Signal::derive(move || match mode.get() {
+        Mode::File => file.get().map(|file| file.size()),
+        Mode::Text => Some(crate::convert::len_to_f64(text.read().len())),
+    });
+    let oversized = Signal::derive(move || match (payload_size.get(), size_limit.get()) {
+        (Some(size), Some(limit)) => size > crate::convert::to_f64(limit),
         _ => false,
     });
+    let nothing_to_send = Signal::derive(move || match mode.get() {
+        Mode::File => file.get().is_none(),
+        Mode::Text => text.read().is_empty(),
+    });
+
+    let switch_to = move |next: Mode| {
+        if mode.get() != next {
+            mode.set(next);
+            share.set(None);
+            log.clear();
+            phase.set(Phase::Idle);
+        }
+    };
 
     let accept = move |picked: Option<File>| {
         if let Some(picked) = picked {
@@ -91,7 +119,33 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
     };
 
     let submit = move |_| {
-        let Some(picked) = file.get() else { return };
+        let picked = match mode.get() {
+            Mode::File => file.get(),
+            Mode::Text => {
+                let pasted = text.get();
+                if pasted.is_empty() {
+                    None
+                } else {
+                    match transfer::text_file(&pasted) {
+                        Ok(wrapped) => {
+                            log.clear();
+                            // Event handlers resolve strings from the captured
+                            // language, like the spawned task below.
+                            log.info(
+                                lang.strings().mode_text,
+                                lang.log_file(&wrapped.name(), &format_bytes(wrapped.size())),
+                            );
+                            Some(wrapped)
+                        }
+                        Err(err) => {
+                            phase.set(Phase::Failed(err.message));
+                            None
+                        }
+                    }
+                }
+            }
+        };
+        let Some(picked) = picked else { return };
         let secret_passphrase = passphrase.get();
         let expires_in = expiry_days.get() * 86_400;
         let downloads = max_downloads.get();
@@ -193,7 +247,12 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
         <div class="grid">
             <section class="panel reveal">
                 <div class="panel__head">
-                    <h2 class="panel__title">{move || t().step_file}</h2>
+                    <h2 class="panel__title">
+                        {move || match mode.get() {
+                            Mode::File => t().step_file,
+                            Mode::Text => t().mode_text,
+                        }}
+                    </h2>
                     <span class="panel__note">
                         {move || {
                             size_limit.get().map(|limit| lang.max_size(&format_bytes(crate::convert::to_f64(limit))))
@@ -201,8 +260,49 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
                     </span>
                 </div>
 
-                {move || match file.get() {
-                    None => {
+                <div class="choices choices--mode" role="group" aria-label=t().mode_label>
+                    {[(Mode::File, t().mode_file), (Mode::Text, t().mode_text)]
+                        .into_iter()
+                        .map(|(choice, label)| {
+                            view! {
+                                <button
+                                    type="button"
+                                    class="choice"
+                                    aria-pressed=move || (mode.get() == choice).to_string()
+                                    disabled=move || busy.get()
+                                    on:click=move |_| switch_to(choice)
+                                >
+                                    {label}
+                                </button>
+                            }
+                        })
+                        .collect_view()}
+                </div>
+
+                {move || match (mode.get(), file.get()) {
+                    (Mode::Text, _) => {
+                        view! {
+                            <textarea
+                                class="input input--mono textarea"
+                                spellcheck="false"
+                                autocomplete="off"
+                                aria-label=t().mode_text
+                                placeholder=t().text_placeholder
+                                disabled=move || busy.get()
+                                prop:value=move || text.get()
+                                on:input=move |ev| {
+                                    text.set(event_target_value(&ev));
+                                    if share.get_untracked().is_some() {
+                                        share.set(None);
+                                        log.clear();
+                                        phase.set(Phase::Idle);
+                                    }
+                                }
+                            ></textarea>
+                        }
+                            .into_any()
+                    }
+                    (Mode::File, None) => {
                         view! {
                             <label
                                 class="drop"
@@ -225,7 +325,7 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
                         }
                             .into_any()
                     }
-                    Some(picked) => {
+                    (Mode::File, Some(picked)) => {
                         let (name, size) = (picked.name(), picked.size());
                         view! {
                             <div class="filecard">
@@ -390,7 +490,7 @@ pub fn UploadPage(info: Signal<Option<ServerInfo>>) -> impl IntoView {
 
                 <button
                     class="btn"
-                    disabled=move || file.get().is_none() || busy.get() || oversized.get()
+                    disabled=move || nothing_to_send.get() || busy.get() || oversized.get()
                     on:click=submit
                 >
                     {move || if busy.get() { t().working } else { t().submit }}

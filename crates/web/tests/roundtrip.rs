@@ -188,3 +188,72 @@ async fn share_links_keep_the_key_in_the_fragment() {
     );
     assert_eq!(b64::decode(fragment).unwrap(), sealed.secret);
 }
+
+#[wasm_bindgen_test]
+async fn pasted_text_round_trips_and_is_shown_inline() {
+    // Multi-byte characters: the size must be the UTF-8 length, not the
+    // number of characters, or the server-side size check would be wrong.
+    let text = "fn main() {\n\tprintln!(\"grüße, 世界\");\n}\n";
+    let file = transfer::text_file(text).expect("text file");
+    assert_eq!(file.name(), transfer::PASTE_NAME);
+    assert_eq!(file.size(), f64::from(u32::try_from(text.len()).unwrap()));
+
+    let sealed = transfer::seal_file(&file, |_| {}).await.expect("seal");
+    let keys = FileKeys::derive(&sealed.secret).await.expect("derive");
+
+    let metadata: FileMetadata = serde_json::from_slice(
+        &keys
+            .open_metadata(&b64::decode(&sealed.metadata).unwrap())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(metadata.mime.starts_with("text/plain"), "{}", metadata.mime);
+    assert!(transfer::shows_inline(&metadata));
+
+    let ciphertext = blob_bytes(&sealed.blob).await;
+    let recovered = transfer::open_stream(
+        &keys,
+        &sealed.nonce_prefix,
+        ciphertext.len() as u64,
+        &metadata.mime,
+        chunked(&ciphertext, 8192),
+        |_| {},
+    )
+    .await
+    .expect("open");
+    assert_eq!(
+        transfer::blob_text(&recovered).await.unwrap().as_deref(),
+        Some(text)
+    );
+}
+
+#[wasm_bindgen_test]
+async fn text_that_is_not_utf8_is_not_shown() {
+    let blob = make_file(&[0xff, 0xfe, 0x00], "x.txt", "text/plain");
+    assert_eq!(transfer::blob_text(&blob).await.unwrap(), None);
+}
+
+#[wasm_bindgen_test]
+fn only_small_text_is_shown_inline() {
+    let meta = |mime: &str, size: u64| FileMetadata {
+        name: "x".into(),
+        mime: mime.into(),
+        size,
+    };
+    assert!(transfer::shows_inline(&meta("text/plain", 10)));
+    assert!(transfer::shows_inline(&meta(
+        "Text/Markdown; charset=utf-8",
+        10
+    )));
+    assert!(transfer::shows_inline(&meta(
+        "text/plain",
+        transfer::MAX_INLINE_TEXT
+    )));
+    assert!(!transfer::shows_inline(&meta(
+        "text/plain",
+        transfer::MAX_INLINE_TEXT + 1
+    )));
+    assert!(!transfer::shows_inline(&meta("application/json", 10)));
+    assert!(!transfer::shows_inline(&meta("image/png", 10)));
+}

@@ -255,6 +255,53 @@ pub fn save_blob(blob: &Blob, filename: &str) -> Result<()> {
     Ok(())
 }
 
+/// The file name a text paste is uploaded under.
+pub const PASTE_NAME: &str = "paste.txt";
+
+/// The MIME type a text paste is uploaded with.
+pub const PASTE_MIME: &str = "text/plain;charset=utf-8";
+
+/// Largest plaintext the download page shows inline instead of saving.
+///
+/// Rendering a multi-megabyte `<pre>` makes the page crawl, and nobody reads
+/// that much in a browser tab anyway; past this the file is saved as usual.
+pub const MAX_INLINE_TEXT: u64 = 1024 * 1024;
+
+/// Wrap pasted text in a `File`, so that it goes through exactly the same
+/// encrypt-and-upload path as a picked file.
+///
+/// The name and type end up in the encrypted metadata, so the server cannot
+/// tell a paste from any other upload.
+pub fn text_file(text: &str) -> Result<File> {
+    let parts = Array::of1(&wasm_bindgen::JsValue::from_str(text));
+    let options = web_sys::FilePropertyBag::new();
+    options.set_type(PASTE_MIME);
+    Ok(File::new_with_str_sequence_and_options(
+        &parts, PASTE_NAME, &options,
+    )?)
+}
+
+/// Whether a download is shown in the page rather than saved to disk: any
+/// `text/*` type, small enough to render.
+#[must_use]
+pub fn shows_inline(metadata: &FileMetadata) -> bool {
+    metadata
+        .mime
+        .split(';')
+        .next()
+        .is_some_and(|essence| essence.trim().to_ascii_lowercase().starts_with("text/"))
+        && metadata.size <= MAX_INLINE_TEXT
+}
+
+/// Read a decrypted blob back as UTF-8 text.
+///
+/// `None` if it is not valid UTF-8 — a `text/*` label is the sender's claim,
+/// not a guarantee — in which case the caller saves the file instead.
+pub async fn blob_text(blob: &Blob) -> Result<Option<String>> {
+    let bytes = read_slice(blob, 0.0, blob.size()).await?;
+    Ok(String::from_utf8(bytes).ok())
+}
+
 /// Build the share link. The secret goes in the fragment, which browsers do
 /// not send to servers and which stays out of access logs and `Referer`.
 /// The format itself lives in `senders_proto::link`, shared with

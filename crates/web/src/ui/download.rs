@@ -2,6 +2,9 @@
 //!
 //! The id identifies the encrypted data; the part after the `#` is the key.
 //! The server only ever sees the first half.
+//!
+//! Small text uploads — pastes, but also any small `text/*` file — are shown
+//! in the page after decryption, with the option to save them still there.
 
 use crate::api;
 use crate::crypto::{self, FileKeys};
@@ -12,6 +15,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_params_map;
 use senders_proto::{FileMetadata, FileParams, b64};
+use web_sys::Blob;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Phase {
@@ -23,6 +27,8 @@ enum Phase {
     Ready,
     Working(f64),
     Saved,
+    /// Decrypted and shown in the page; see [`DownloadPage`]'s `shown`.
+    Shown,
     Failed(String),
 }
 
@@ -51,6 +57,8 @@ pub fn DownloadPage() -> impl IntoView {
     let unlocked = RwSignal::new_local(None::<Unlocked>);
     let file_params = RwSignal::new(None::<FileParams>);
     let passphrase = RwSignal::new(String::new());
+    let shown = RwSignal::new(None::<String>);
+    let shown_blob = RwSignal::new_local(None::<Blob>);
     let log = Logger::new();
 
     // Held in a signal so the handlers capture only `Copy` values and can be
@@ -152,17 +160,39 @@ pub fn DownloadPage() -> impl IntoView {
             )
             .await;
 
-            match result {
-                Ok(blob) => match transfer::save_blob(&blob, &ready.metadata.name) {
-                    Ok(()) => {
+            let blob = match result {
+                Ok(blob) => blob,
+                Err(err) => {
+                    log.bad(s.log_error, err.message.clone());
+                    phase.set(Phase::Failed(err.message));
+                    return;
+                }
+            };
+
+            if transfer::shows_inline(&ready.metadata) {
+                match transfer::blob_text(&blob).await {
+                    Ok(Some(text)) => {
                         log.good(s.log_verified, s.log_verified_text);
-                        phase.set(Phase::Saved);
+                        shown.set(Some(text));
+                        shown_blob.set(Some(blob));
+                        phase.set(Phase::Shown);
+                        return;
                     }
+                    // Labelled text but not UTF-8: save it like any other file.
+                    Ok(None) => {}
                     Err(err) => {
                         log.bad(s.log_error, err.message.clone());
                         phase.set(Phase::Failed(err.message));
+                        return;
                     }
-                },
+                }
+            }
+
+            match transfer::save_blob(&blob, &ready.metadata.name) {
+                Ok(()) => {
+                    log.good(s.log_verified, s.log_verified_text);
+                    phase.set(Phase::Saved);
+                }
                 Err(err) => {
                     log.bad(s.log_error, err.message.clone());
                     phase.set(Phase::Failed(err.message));
@@ -250,7 +280,7 @@ pub fn DownloadPage() -> impl IntoView {
                         }
                             .into_any()
                     }
-                    Phase::Ready => ().into_any(),
+                    Phase::Ready | Phase::Shown => ().into_any(),
                 }}
 
                 {move || {
@@ -262,6 +292,24 @@ pub fn DownloadPage() -> impl IntoView {
                             let size = ready.metadata.size;
                             let mime = ready.metadata.mime.clone();
                             let left = ready.downloads_remaining;
+                            let inline = transfer::shows_inline(&ready.metadata);
+                            if let (Phase::Shown, Some(text), Some(blob)) =
+                                (phase.get(), shown.get(), shown_blob.get())
+                            {
+                                return view! {
+                                    <div class="headline">
+                                        <span class="headline__icon">
+                                            <FileIcon size=26 />
+                                        </span>
+                                        <p class="headline__name">{name.clone()}</p>
+                                        <p class="headline__meta">
+                                            {format_bytes(crate::convert::to_f64(size))}
+                                        </p>
+                                    </div>
+                                    <PasteView text=text blob=blob name=name log=log />
+                                }
+                                    .into_any();
+                            }
                             view! {
                                 <div class="headline">
                                     <span class="headline__icon">
@@ -304,14 +352,55 @@ pub fn DownloadPage() -> impl IntoView {
                                     disabled=move || matches!(phase.get(), Phase::Working(_))
                                     on:click=start
                                 >
-                                    {t().decrypt_and_save}
+                                    {if inline { t().decrypt_and_show } else { t().decrypt_and_save }}
                                 </button>
                             }
+                                .into_any()
                         })
                 }}
 
                 <ActivityLog log=log />
             </section>
+        </div>
+    }
+}
+
+/// Decrypted text, with copy and save.
+///
+/// Saving writes the blob already decrypted in the page, so it does not cost
+/// another download from the link's budget.
+#[component]
+fn PasteView(text: String, blob: Blob, name: String, log: Logger) -> impl IntoView {
+    let lang = use_lang();
+    let copied = RwSignal::new(false);
+    let to_copy = text.clone();
+
+    let copy = move |_| {
+        let to_copy = to_copy.clone();
+        spawn_local(async move {
+            if let Some(clipboard) = web_sys::window().map(|window| window.navigator().clipboard())
+            {
+                let _ = wasm_bindgen_futures::JsFuture::from(clipboard.write_text(&to_copy)).await;
+                copied.set(true);
+            }
+        });
+    };
+
+    let save = move |_| {
+        if let Err(err) = transfer::save_blob(&blob, &name) {
+            log.bad(lang.strings().log_error, err.message);
+        }
+    };
+
+    view! {
+        <pre class="paste" tabindex="0">{text}</pre>
+        <div class="paste__actions">
+            <button class="btn btn--auto" on:click=copy>
+                {move || if copied.get() { t().copied } else { t().copy }}
+            </button>
+            <button class="btn btn--ghost btn--auto" on:click=save>
+                {t().save_as_file}
+            </button>
         </div>
     }
 }
